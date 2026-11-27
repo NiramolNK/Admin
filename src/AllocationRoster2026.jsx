@@ -1077,7 +1077,7 @@ export default function AllocationPanel({ isAdmin = true }) {
     viewer:   { label:"Viewer",          color:"#0D9488", bg:"#F0FDFA", tabs:["roster","budget","kb"],                                                          canEdit:false },
     fulltime: { label:"T2",        color:"#065F46", bg:"#ECFDF5", tabs:["roster","payment","allocation","dates","volume","daily","agents","crm","kb"],        canEdit:true  },
     manager:  { label:"Manager",         color:"#92400E", bg:"#FEF3C7", tabs:["roster","agents","allocation","volume","daily","dates","budget","analytics","crm","kb","invoices"], canEdit:true  },
-    cc:       { label:"CC",              color:"#7C3AED", bg:"#F3E8FF", tabs:["roster","payment","allocation","daily","kb"],                        canEdit:false, groupScope:"shiseido" },
+    cc:       { label:"CC",              color:"#7C3AED", bg:"#F3E8FF", tabs:["roster","payment","allocation","daily","crm","kb"],                        canEdit:false, groupScope:"shiseido" },
   };
 
   // User accounts — stored in state, persisted to storage.
