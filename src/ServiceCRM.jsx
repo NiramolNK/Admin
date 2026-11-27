@@ -1657,13 +1657,16 @@ let TEAMS = {};
 let USERS = [];     // the people the Service Desk shows and can assign to
 let AGENTS = [];
 let ROSTER = [];    // everyone in NiRM, before the Service Desk membership rule
-/* Who the Service Desk lists by default (April, 27 Nov 2026): Team 2, the
-   Call centre team, and anyone with the Manager role. Managers can add other
-   roster members, hide default ones, and give someone a different display
-   name — those overrides live in crm_settings.people. */
-const DEFAULT_TEAMS = new Set(["t2", "cc"]);
+/* Who the Service Desk lists by default (April, 27 Nov 2026): every NiRM
+   LOGIN whose role is T2 ("fulltime"), Call centre or Manager. Most T2
+   logins have no roster record, so the list is built from the accounts and
+   the roster only lends a name where it has one. Managers can add other
+   people (roster-only names or other logins), hide default ones, and set
+   the display name — those overrides live in crm_settings.people. */
+const DEFAULT_ROLES = new Set(["fulltime", "cc", "manager"]);
+const ROLE_TEAM = { fulltime: "t2", cc: "cc", manager: "mgmt", t1: "t1", return: "return" };
 let PEOPLE_OVR = { include: [], exclude: [], names: {} };
-const isDefaultMember = (u) => DEFAULT_TEAMS.has(u.team) || u.nirmRole === "manager";
+const isDefaultMember = (u) => u.hasAccount && DEFAULT_ROLES.has(u.nirmRole);
 const isMember = (u) => !PEOPLE_OVR.exclude.includes(u.id) && (isDefaultMember(u) || PEOPLE_OVR.include.includes(u.id));
 function applyPeopleRule() {
   USERS = ROSTER.filter(isMember).map((u) => {
@@ -1684,11 +1687,12 @@ const TEAM_LABELS = {
   t2:     { en: "Team 2", th: "ทีม 2" },
   cc:     { en: "Call centre", th: "คอลเซ็นเตอร์" },
   return: { en: "Returns & refunds", th: "คืน / เปลี่ยนสินค้า" },
+  mgmt:   { en: "Management", th: "ผู้บริหาร" },
 };
 const ROLE_LABELS = {
   manager:  { en: "Manager", th: "ผู้จัดการ" },
   t1:       { en: "T1 agent", th: "เจ้าหน้าที่ T1" },
-  fulltime: { en: "Full-time agent", th: "พนักงานประจำ" },
+  fulltime: { en: "T2 agent", th: "เจ้าหน้าที่ T2" },
   return:   { en: "Returns", th: "ฝ่ายคืนสินค้า" },
   cc:       { en: "Call centre", th: "คอลเซ็นเตอร์" },
 };
@@ -1741,11 +1745,13 @@ async function loadOrgPeople() {
     }
 
     const teams = {};
+    const seenEmail = new Set();
     const users = roster.map((a) => {
       const email = String(a?.email ?? "").toLowerCase().trim();
       const teamKey = String(a?.team ?? "").toLowerCase().trim() || "other";
       if (!teams[teamKey]) teams[teamKey] = TEAM_LABELS[teamKey] ?? biText(a?.team || "—");
       const nirmRole = roleByEmail[email] || "t1";
+      if (email) seenEmail.add(email);
       return {
         id: String(a?.id ?? email),
         n: biText(a?.name || a?.fullName || email),
@@ -1755,8 +1761,24 @@ async function loadOrgPeople() {
         nirmRole,
         role: PERM_OF[nirmRole] ?? "agent",
         active: a?.active !== false,
+        hasAccount: !!(email && roleByEmail[email]),
       };
     }).filter((u) => u.id);
+    /* logins with no roster record — the T2 team, mostly. Shown by the
+       part before the @ until a manager gives them a proper name. */
+    for (const [email, nirmRole] of Object.entries(roleByEmail)) {
+      if (seenEmail.has(email)) continue;
+      const teamKey = ROLE_TEAM[nirmRole] || "other";
+      if (!teams[teamKey]) teams[teamKey] = TEAM_LABELS[teamKey] ?? biText(teamKey);
+      users.push({
+        id: "acct:" + email,
+        n: biText(email.replace(/@.*/, "")),
+        fullName: "",
+        email, team: teamKey, nirmRole,
+        role: PERM_OF[nirmRole] ?? "agent",
+        active: true, hasAccount: true,
+      });
+    }
 
     TEAMS = teams;
     ROSTER = users;
