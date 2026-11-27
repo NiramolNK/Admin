@@ -1066,7 +1066,17 @@ const D = {
 
   /* users */
   usersTitle: ["People in your organisation", "ผู้ใช้งานในองค์กร"],
-  usersFromRoster: ["Live from NiRM — add or change people in Roster › Teams", "ดึงจาก NiRM โดยตรง — เพิ่มหรือแก้ไขได้ที่ Roster › Teams"],
+  usersFromRoster: ["Team 2, Call centre and managers are listed by default; managers can add anyone else from the NiRM roster", "ทีม 2 คอลเซ็นเตอร์ และผู้จัดการแสดงเป็นค่าเริ่มต้น — ผู้จัดการเพิ่มคนอื่นจากทะเบียน NiRM ได้"],
+  usersDefault: ["Default", "ค่าเริ่มต้น"], usersAdded: ["Added", "เพิ่มโดยผู้จัดการ"],
+  usersAddPick: ["Choose from the NiRM roster", "เลือกจากทะเบียน NiRM"],
+  usersAddNone: ["Everyone on the roster is already listed", "ทุกคนในทะเบียนอยู่ในรายชื่อแล้ว"],
+  usersRemove: ["Remove from Service Desk", "เอาออกจาก Service Desk"],
+  usersRemoved: ["%s removed from the Service Desk list", "เอา %s ออกจากรายชื่อแล้ว"],
+  usersRestore: ["Show again", "แสดงอีกครั้ง"],
+  usersNameLbl: ["Name shown in Service Desk", "ชื่อที่แสดงใน Service Desk"],
+  usersNameHint: ["Leave blank to use the NiRM roster name", "เว้นว่างเพื่อใช้ชื่อจากทะเบียน NiRM"],
+  usersSaved: ["Saved", "บันทึกแล้ว"],
+  usersHiddenN: ["%s hidden by a manager", "ซ่อนโดยผู้จัดการ %s คน"],
   usersLoading: ["Loading people from NiRM…", "กำลังโหลดรายชื่อจาก NiRM…"],
   usersSub: ["%s active · %s total", "%s คนใช้งานอยู่ · ทั้งหมด %s คน"],
   addUser: ["Add person", "เพิ่มผู้ใช้งาน"],
@@ -1644,8 +1654,30 @@ const OPENING = {
    `let`, not `const`, so loadOrgPeople() can fill them in once Supabase
    answers without every call site having to thread state through. */
 let TEAMS = {};
-let USERS = [];
+let USERS = [];     // the people the Service Desk shows and can assign to
 let AGENTS = [];
+let ROSTER = [];    // everyone in NiRM, before the Service Desk membership rule
+/* Who the Service Desk lists by default (April, 27 Nov 2026): Team 2, the
+   Call centre team, and anyone with the Manager role. Managers can add other
+   roster members, hide default ones, and give someone a different display
+   name — those overrides live in crm_settings.people. */
+const DEFAULT_TEAMS = new Set(["t2", "cc"]);
+let PEOPLE_OVR = { include: [], exclude: [], names: {} };
+const isDefaultMember = (u) => DEFAULT_TEAMS.has(u.team) || u.nirmRole === "manager";
+const isMember = (u) => !PEOPLE_OVR.exclude.includes(u.id) && (isDefaultMember(u) || PEOPLE_OVR.include.includes(u.id));
+function applyPeopleRule() {
+  USERS = ROSTER.filter(isMember).map((u) => {
+    const nm = PEOPLE_OVR.names[u.id];
+    return nm ? { ...u, n: biText(nm) } : u;
+  });
+  AGENTS = USERS.filter((u) => u.active);   // anyone still working can own a case
+}
+async function savePeopleOverrides(next, who) {
+  const { error } = await supabase.from("crm_settings")
+    .upsert({ key: "people", value: next, updated_at: new Date().toISOString(), updated_by: who || null });
+  if (error) throw error;
+  PEOPLE_OVR = next; applyPeopleRule();
+}
 
 const TEAM_LABELS = {
   t1:     { en: "Team 1", th: "ทีม 1" },
@@ -1679,12 +1711,17 @@ async function loadOrgPeople() {
        not people. kv_state is still the right home for nirm-userAccounts, so
        that one is unchanged, and the old array stays as a fallback in case the
        records read is empty or refused. */
-    const [recRes, stateRes] = await Promise.all([
+    const [recRes, stateRes, ovrRes] = await Promise.all([
       supabase.from("kv_records").select("id,value")
         .eq("domain", "nirm-agents").is("deleted_at", null),
       supabase.from("kv_state").select("key,value")
         .in("key", ["nirm-agents", "nirm-userAccounts"]),
+      supabase.from("crm_settings").select("value").eq("key", "people").maybeSingle(),
     ]);
+    const ov = ovrRes?.data?.value;
+    if (ov && typeof ov === "object") {
+      PEOPLE_OVR = { include: Array.isArray(ov.include) ? ov.include : [], exclude: Array.isArray(ov.exclude) ? ov.exclude : [], names: ov.names && typeof ov.names === "object" ? ov.names : {} };
+    }
     const byKey = Object.fromEntries((stateRes.data ?? []).map((r) => [r.key, r.value]));
     const fromRecords = (recRes.data ?? [])
       // the row's primary key is the agent id — it wins over anything stale
@@ -1722,8 +1759,8 @@ async function loadOrgPeople() {
     }).filter((u) => u.id);
 
     TEAMS = teams;
-    USERS = users;
-    AGENTS = users.filter((u) => u.active);   // anyone still working can own a case
+    ROSTER = users;
+    applyPeopleRule();
     return true;
   } catch { return false; }
 }
@@ -5459,36 +5496,72 @@ function Reports({ tickets: realTickets, trend: realTrend, toast }) {
 /* ═══════════════════════ PEOPLE ═══════════════════════ */
 
 function UsersView({ users, setUsers, me, toast }) {
+  const canEdit = me.role === "admin";          // NiRM managers
   const [add, setAdd] = useState(false);
-  const [f, setF] = useState({ name: "", email: "", role: "agent", team: "a" });
-  const [err, setErr] = useState("");
-  const create = () => {
-    if (!f.name.trim()) return setErr(t("errUserName"));
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email)) return setErr(t("errEmail"));
-    if (users.some((u) => u.email.toLowerCase() === f.email.toLowerCase())) return setErr(t("errDup"));
-    setUsers((p) => [...p, { id: "u" + Date.now().toString().slice(-5), n: { en: f.name, th: f.name }, email: f.email, role: f.role, team: f.team, active: true }]);
-    setAdd(false); setF({ name: "", email: "", role: "agent", team: "a" }); toast(t("userAdded"));
+  const [pick, setPick] = useState("");
+  const [edit, setEdit] = useState(null);       // { id, name }
+  const [showHidden, setShowHidden] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const hidden = ROSTER.filter((u) => PEOPLE_OVR.exclude.includes(u.id));
+  const addable = ROSTER.filter((u) => !isMember(u) && !PEOPLE_OVR.exclude.includes(u.id));
+
+  const commit = async (next, msg) => {
+    setBusy(true);
+    try { await savePeopleOverrides(next, me.email); setUsers(USERS); if (msg) toast(msg); }
+    catch (e) { toast(e.message || "Save failed", "error"); }
+    setBusy(false);
   };
+  const addPerson = () => {
+    const u = ROSTER.find((x) => x.id === pick); if (!u) return;
+    commit({ ...PEOPLE_OVR, include: [...new Set([...PEOPLE_OVR.include, u.id])], exclude: PEOPLE_OVR.exclude.filter((x) => x !== u.id) }, t("userAdded"));
+    setAdd(false); setPick("");
+  };
+  const removePerson = (u) => {
+    if (u.id === me.id) return;
+    commit({ ...PEOPLE_OVR, include: PEOPLE_OVR.include.filter((x) => x !== u.id), exclude: [...new Set([...PEOPLE_OVR.exclude, u.id])] }, t("usersRemoved", tv(u.n)));
+  };
+  const restore = (u) => commit({ ...PEOPLE_OVR, exclude: PEOPLE_OVR.exclude.filter((x) => x !== u.id) }, t("usersSaved"));
+  const saveName = () => {
+    const names = { ...PEOPLE_OVR.names };
+    const v = (edit.name || "").trim();
+    if (v) names[edit.id] = v; else delete names[edit.id];
+    commit({ ...PEOPLE_OVR, names }, t("usersSaved")); setEdit(null);
+  };
+
   return (
     <div className="space-y-4">
-      <div className="card p-4">
-        <h3 className="font-bold text-[15px]">{t("usersTitle")}</h3>
-        <p className="text-[12.5px] mt-0.5" style={{ color: "var(--muted)" }}>
-          {t("usersSub", users.filter((u) => u.active).length, users.length)} · {t("usersFromRoster")}
-        </p>
+      <div className="card p-4 flex items-start gap-3 flex-wrap">
+        <div className="min-w-0">
+          <h3 className="font-bold text-[15px]">{t("usersTitle")}</h3>
+          <p className="text-[12.5px] mt-0.5" style={{ color: "var(--muted)" }}>
+            {t("usersSub", users.filter((u) => u.active).length, users.length)} · {t("usersFromRoster")}
+          </p>
+        </div>
+        {canEdit && (
+          <div className="ml-auto flex items-center gap-2">
+            {hidden.length > 0 && (
+              <button className="btn btn-g" style={{ fontSize: 12.5 }} onClick={() => setShowHidden((v) => !v)}>{t("usersHiddenN", hidden.length)} {showHidden ? "▴" : "▾"}</button>
+            )}
+            <button className="btn btn-p" onClick={() => setAdd(true)}><UserPlus size={15} />{t("addUser")}</button>
+          </div>
+        )}
       </div>
       <div className="card overflow-hidden">
         <table className="tbl">
-          <thead><tr><th>{t("cName")}</th><th>{t("cEmail")}</th><th>{t("cTeam")}</th><th>{t("cRole")}</th><th>{t("cStatus")}</th></tr></thead>
+          <thead><tr><th>{t("cName")}</th><th>{t("cEmail")}</th><th>{t("cTeam")}</th><th>{t("cRole")}</th><th>{t("cStatus")}</th>{canEdit && <th style={{ width: 90 }} />}</tr></thead>
           <tbody>
             {!users.length && (
-              <tr><td colSpan={5} className="text-center py-6" style={{ color: "var(--muted)" }}>{t("usersLoading")}</td></tr>
+              <tr><td colSpan={canEdit ? 6 : 5} className="text-center py-6" style={{ color: "var(--muted)" }}>{t("usersLoading")}</td></tr>
             )}
-            {users.map((u) => (
+            {users.map((u) => {
+              const added = !isDefaultMember(u);
+              return (
               <tr key={u.id}>
                 <td className="font-semibold">
                   {tv(u.n)}
                   {u.id === me.id && <span className="pill ml-2" style={{ background: "var(--sky)", color: "var(--blue)" }}>{t("youTag")}</span>}
+                  {added && <span className="pill ml-2" style={{ background: "var(--violet-bg)", color: "var(--violet)" }}>{t("usersAdded")}</span>}
                   {u.fullName && <div className="text-[11.5px] font-normal" style={{ color: "var(--muted)" }}>{u.fullName}</div>}
                 </td>
                 <td style={{ color: "var(--muted)" }}>{u.email || "—"}</td>
@@ -5496,34 +5569,54 @@ function UsersView({ users, setUsers, me, toast }) {
                 <td>{tv(ROLE_LABELS[u.nirmRole]) || u.nirmRole}</td>
                 <td><span className="pill" style={{ background: u.active ? "var(--green-bg)" : "var(--slate-bg)", color: u.active ? "var(--green)" : "var(--muted)" }}>
                   <span className="dot" style={{ background: u.active ? "var(--green)" : "#94A3B8" }} />{u.active ? t("activeSt") : t("inactiveSt")}</span></td>
+                {canEdit && (
+                  <td>
+                    <div className="flex items-center gap-1 justify-end">
+                      <button className="p-1.5 rounded-lg hover:bg-slate-100" title={t("editBtn")} disabled={busy} onClick={() => setEdit({ id: u.id, name: PEOPLE_OVR.names[u.id] || "" })} style={{ color: "var(--blue)" }}><Edit3 size={14} /></button>
+                      {u.id !== me.id && <button className="p-1.5 rounded-lg hover:bg-slate-100" title={t("usersRemove")} disabled={busy} onClick={() => removePerson(u)} style={{ color: "var(--red)" }}><X size={14} /></button>}
+                    </div>
+                  </td>
+                )}
+              </tr>
+            ); })}
+            {canEdit && showHidden && hidden.map((u) => (
+              <tr key={"h-" + u.id} style={{ opacity: .55 }}>
+                <td className="font-semibold">{tv(u.n)}{u.fullName && <div className="text-[11.5px] font-normal" style={{ color: "var(--muted)" }}>{u.fullName}</div>}</td>
+                <td style={{ color: "var(--muted)" }}>{u.email || "—"}</td>
+                <td>{tv(TEAMS[u.team]) || u.team}</td>
+                <td>{tv(ROLE_LABELS[u.nirmRole]) || u.nirmRole}</td>
+                <td><span className="pill" style={{ background: "var(--slate-bg)", color: "var(--muted)" }}>{t("usersRemove")}</span></td>
+                <td><div className="flex justify-end"><button className="btn btn-g" style={{ padding: "4px 10px", fontSize: 12 }} disabled={busy} onClick={() => restore(u)}>{t("usersRestore")}</button></div></td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
       {add && (
-        <Modal title={t("addUser")} sub={t("addUserSub")} onClose={() => setAdd(false)}>
-          <div className="grid grid-cols-2 gap-4">
-            <div><label className="lbl">{t("cName")} *</label><input className="fld" value={f.name} onChange={(e) => { setF({ ...f, name: e.target.value }); setErr(""); }} /></div>
-            <div><label className="lbl">{t("cEmail")} *</label><input className="fld" value={f.email} onChange={(e) => { setF({ ...f, email: e.target.value }); setErr(""); }} placeholder="name@company.co.th" /></div>
-            <div className="col-span-2"><label className="lbl">{t("cTeam")}</label>
-              <select className="fld" value={f.team} onChange={(e) => setF({ ...f, team: e.target.value })}>
-                {Object.keys(TEAMS).map((k) => <option key={k} value={k}>{tv(TEAMS[k])}</option>)}</select></div>
-            <div className="col-span-2"><label className="lbl">{t("cRole")}</label>
-              <div className="grid grid-cols-3 gap-2">
-                {[["admin", t("rAdmin"), t("rAdminDesc")], ["manager", t("rSup"), t("rSupDesc")], ["agent", t("rAgent"), t("rAgentDesc")]].map(([k, ti, d]) => (
-                  <button key={k} onClick={() => setF({ ...f, role: k })} className="text-left p-3 rounded-xl border"
-                          style={{ borderColor: f.role === k ? "var(--blue)" : "var(--line)", background: f.role === k ? "var(--sky)" : "#fff" }}>
-                    <b className="text-[13px]">{ti}</b><p className="text-[11.5px] mt-0.5" style={{ color: "var(--muted)" }}>{d}</p>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-          {err && <p className="text-[12.5px] mt-3 font-medium" style={{ color: "var(--red)" }}>{err}</p>}
+        <Modal title={t("addUser")} sub={t("usersAddPick")} onClose={() => setAdd(false)} w={480}>
+          {addable.length === 0 ? (
+            <p className="text-[13px]" style={{ color: "var(--muted)" }}>{t("usersAddNone")}</p>
+          ) : (
+            <select className="fld" value={pick} onChange={(e) => setPick(e.target.value)} size={Math.min(10, addable.length + 1)}>
+              <option value="">—</option>
+              {addable.map((u) => <option key={u.id} value={u.id}>{tv(u.n)}{u.fullName ? ` · ${u.fullName}` : ""} — {tv(TEAMS[u.team]) || u.team}{u.active ? "" : ` (${t("inactiveSt")})`}</option>)}
+            </select>
+          )}
           <div className="flex gap-2 justify-end mt-6">
             <button className="btn btn-g" onClick={() => setAdd(false)}>{t("cancel")}</button>
-            <button className="btn btn-p" onClick={create}>{t("addUser")}</button>
+            <button className="btn btn-p" disabled={!pick || busy} onClick={addPerson}>{t("addUser")}</button>
+          </div>
+        </Modal>
+      )}
+      {edit && (
+        <Modal title={t("editBtn")} sub={tv(ROSTER.find((u) => u.id === edit.id)?.n)} onClose={() => setEdit(null)} w={440}>
+          <label className="lbl">{t("usersNameLbl")}</label>
+          <input className="fld" autoFocus value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} onKeyDown={(e) => e.key === "Enter" && saveName()} />
+          <p className="text-[11.5px] mt-1" style={{ color: "var(--muted)" }}>{t("usersNameHint")}</p>
+          <div className="flex gap-2 justify-end mt-6">
+            <button className="btn btn-g" onClick={() => setEdit(null)}>{t("cancel")}</button>
+            <button className="btn btn-p" disabled={busy} onClick={saveName}>{t("save")}</button>
           </div>
         </Modal>
       )}
