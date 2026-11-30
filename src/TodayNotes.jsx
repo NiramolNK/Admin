@@ -86,7 +86,8 @@ const REASON_C = {
 };
 const ALL_BRANDS = "All brands";
 
-export function TodayNotes({ canPost = false, me = {}, isPhone = false }) {
+/* canPost: managers + T2 may post and edit; canRemove: managers only (April, 30 Nov). */
+export function TodayNotes({ canPost = false, canRemove = false, me = {}, isPhone = false }) {
   const [rows, setRows] = useState(null);
   const [brands, setBrands] = useState([]);
   useEffect(() => {
@@ -178,7 +179,7 @@ export function TodayNotes({ canPost = false, me = {}, isPhone = false }) {
             {canPost && (
               <span style={{ marginLeft: "auto", display: "flex", gap: 10 }}>
                 <button onClick={() => setDraft({ id: n.id, body: n.body, until: n.until_date || "", brand: n.brand || "", reason: n.reason || "" })} style={{ border: "none", background: "none", color: TEAL, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", fontSize: 11 }}>Edit</button>
-                <button onClick={() => remove(n.id)} style={{ border: "none", background: "none", color: "#B91C1C", fontWeight: 700, cursor: "pointer", fontFamily: "inherit", fontSize: 11 }}>Remove</button>
+                {canRemove && <button onClick={() => remove(n.id)} style={{ border: "none", background: "none", color: "#B91C1C", fontWeight: 700, cursor: "pointer", fontFamily: "inherit", fontSize: 11 }}>Remove</button>}
               </span>
             )}
           </div>

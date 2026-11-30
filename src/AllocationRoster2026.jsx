@@ -3419,7 +3419,7 @@ export default function AllocationPanel({ isAdmin = true }) {
         {allocTab==="roster" && (() => {
           const prof = userProfiles[(loginUser||"").toLowerCase()] || {};
           const own = agents.find(a => (a.email && a.email.toLowerCase().trim() === (loginUser||"").toLowerCase().trim()));
-          return <TodayNotes canPost={role==="manager"} isPhone={isPhone} me={{ email: loginUser, name: own?.fullName || prof.preferName || "" }} />;
+          return <TodayNotes canPost={role==="manager" || role==="fulltime"} canRemove={role==="manager"} isPhone={isPhone} me={{ email: loginUser, name: own?.fullName || prof.preferName || "" }} />;
         })()}
         {allocTab==="roster" && <div style={{marginBottom:16}}><LineCodeAlert /></div>}
 
