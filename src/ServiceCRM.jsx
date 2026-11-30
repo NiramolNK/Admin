@@ -1111,10 +1111,10 @@ const D = {
   ttShopNote: ["This is the brand's own TikTok account (video comments + DMs). TikTok Shop buyer chat is separate and still handled in Duoke.", "ช่องทางนี้คือบัญชี TikTok ของแบรนด์ (คอมเมนต์และแชทเพจ) ส่วนแชทผู้ซื้อใน TikTok Shop ยังใช้ Duoke ตามเดิม"],
   ttSaveFail: ["Could not save — %s", "บันทึกไม่สำเร็จ — %s"],
   /* LINE login codes — admin only */
-  otpTitle: ["LINE login codes", "รหัสเข้าสู่ระบบ LINE"],
-  otpSub: ["One-time codes LINE emails when someone signs in to an Official Account", "รหัสใช้ครั้งเดียวที่ LINE ส่งมาตอนเข้าสู่ระบบ LINE OA"],
-  otpNone: ["No LINE codes in the last 24 hours", "ไม่มีรหัสจาก LINE ใน 24 ชั่วโมงที่ผ่านมา"],
-  otpNever: ["No LINE email has ever reached NiRM. The address LINE sends to must forward into a CREA mailbox first.", "ยังไม่เคยมีอีเมลจาก LINE เข้ามาที่ NiRM ต้องตั้งฟอร์เวิร์ดอีเมลที่ LINE ส่งไปยังเมลบ็อกซ์ CREA ก่อน"],
+  otpTitle: ["OTP codes", "รหัส OTP"],
+  otpSub: ["One-time codes emailed by LINE, Amaze and other platforms when someone signs in", "รหัสใช้ครั้งเดียวที่ LINE, Amaze และแพลตฟอร์มอื่นส่งมาตอนเข้าสู่ระบบ"],
+  otpNone: ["No OTP codes in the last 24 hours", "ไม่มีรหัส OTP ใน 24 ชั่วโมงที่ผ่านมา"],
+  otpNever: ["No OTP email has ever reached NiRM. The address the platform sends to must forward into a CREA mailbox first.", "ยังไม่เคยมีอีเมล OTP เข้ามาที่ NiRM ต้องตั้งฟอร์เวิร์ดอีเมลที่แพลตฟอร์มส่งไปยังเมลบ็อกซ์ CREA ก่อน"],
   otpCopy: ["Copy", "คัดลอก"],
   otpCopied: ["Code copied", "คัดลอกรหัสแล้ว"],
   otpMins: ["%s min ago", "%s นาทีที่แล้ว"],
@@ -1122,7 +1122,7 @@ const D = {
   otpNoCode: ["no code found in this email", "ไม่พบรหัสในอีเมลนี้"],
   otpLiveHint: ["just arrived — expires in a few minutes", "เพิ่งเข้ามา หมดอายุในไม่กี่นาที"],
   otpLogTitle: ["Recently copied", "ประวัติการคัดลอกล่าสุด"],
-  otpWaiting: ["No code right now — one appears here the moment someone signs in to LINE", "ยังไม่มีรหัส จะขึ้นทันทีที่มีการเข้าสู่ระบบ LINE"],
+  otpWaiting: ["No code right now — one appears here the moment a platform (LINE, Amaze…) emails a sign-in code", "ยังไม่มีรหัส จะขึ้นทันทีที่แพลตฟอร์ม (LINE, Amaze…) ส่งรหัสเข้าสู่ระบบมา"],
   /* The one switch that hides the dashboard card (Settings, admin only) */
   otpCardTitle: ["Show the code card on the dashboard", "แสดงการ์ดรหัสบนแดชบอร์ด"],
   otpCardOnHint: ["Everyone can see a live code on their dashboard", "ทุกคนเห็นรหัสที่ยังใช้ได้บนแดชบอร์ด"],
@@ -6102,6 +6102,24 @@ const OTP_SOURCES = [
   ] },
 ];
 const otpFilter = () => OTP_SOURCES.flatMap((s) => s.clauses).join(",");
+/* Which platform a code mail came from, for the pill beside the code
+   (April, 30 Nov: "show which platform — LINE, Amaze etc"). Sender first,
+   then the body, because forwarded mail arrives from a CREA address. */
+const OTP_PLATFORMS = [
+  { name: "LINE",        re: /linecorp\.com|line\.me|line-beta\.me|LY Corporation/i, c: "#06C755", bg: "#E8FBEF" },
+  { name: "Amaze",       re: /amaze\.shop/i,                                            c: "#7C3AED", bg: "#F3E8FF" },
+  { name: "TikTok Shop", re: /tiktok/i,                                                c: "#0F172A", bg: "#E5E7EB" },
+  { name: "Shopee",      re: /shopee/i,                                                c: "#C2410C", bg: "#FFF1E8" },
+  { name: "Lazada",      re: /lazada/i,                                                c: "#1D4ED8", bg: "#E8EEFF" },
+];
+function otpPlatform(r) {
+  const hay = `${r?.sender || ""}\n${r?.subject || ""}\n${r?.body || ""}`;
+  return OTP_PLATFORMS.find((p) => p.re.test(hay)) || { name: "Other", c: "#64748B", bg: "#F1F5F9" };
+}
+function OtpPill({ r }) {
+  const p = otpPlatform(r);
+  return <span className="pill" style={{ background: p.bg, color: p.c }}>{p.name}</span>;
+}
 // Real LINE mail is mostly Thai/English with the code on its own line. Look
 // near a "code" word first so a random order number or year can't win, then
 // fall back to any standalone 4–8 digit run.
@@ -6273,6 +6291,7 @@ function LineCodeAlertCard({ me, toast }) {
              This card spans the full width of the dashboard column, so the
              button used to end up a screen away from the number it copies. */
           <div key={r.id} className="flex items-center gap-2.5 py-1.5 flex-wrap">
+            <OtpPill r={r} />
             <b className="text-[20px] tracking-[3px]" style={{ fontFamily: "ui-monospace,Menlo,monospace" }}>{code}</b>
             <button className="btn btn-g" style={{ padding: "5px 11px", fontSize: 12 }}
                     onClick={() => copyLineCode(code, r, me, say)}>{t("otpCopy")}</button>
@@ -6389,7 +6408,7 @@ function LineCodes({ me, toast }) {
                 <b className="text-[19px] tracking-[3px]" style={{ fontFamily: "ui-monospace,Menlo,monospace", color: stale ? "var(--muted)" : "var(--ink, #0F172A)" }}>{code}</b>
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-[12px] truncate">{r.subject || "—"}</p>
+                <p className="text-[12px] truncate"><OtpPill r={r} /> <span className="ml-1">{r.subject || "—"}</span></p>
                 <p className="text-[11px]" style={{ color: "var(--muted)" }}>
                   {r.our_box || r.sender} · {t("otpMins", String(mins))}{stale ? ` · ${t("otpStale")}` : ""}
                 </p>
