@@ -6100,6 +6100,23 @@ const OTP_SOURCES = [
   { name: "Amaze", clauses: [
     "and(sender.ilike.%amaze.shop%,subject.ilike.%verification%)",
   ] },
+  /* 2 Dec 2026: Shopee sub-account and TikTok Shop OTPs land in cs@ directly
+     (subaccount@shopee.com, register@account.tiktok.com) — they were never
+     on the card because only LINE and Amaze were listed. */
+  { name: "Shopee", clauses: [
+    "and(sender.ilike.%shopee%,subject.ilike.%otp%)",
+    "and(sender.ilike.%shopee%,subject.ilike.%verification%)",
+    "and(sender.ilike.%shopee%,subject.ilike.%รหัส%)",
+  ] },
+  { name: "TikTok", clauses: [
+    "and(sender.ilike.%tiktok%,subject.ilike.%verification code%)",
+    "and(sender.ilike.%tiktok%,subject.ilike.%รหัส%)",
+    "and(sender.ilike.%tiktok%,subject.ilike.%login code%)",
+  ] },
+  { name: "Lazada", clauses: [
+    "and(sender.ilike.%lazada%,subject.ilike.%otp%)",
+    "and(sender.ilike.%lazada%,subject.ilike.%verification code%)",
+  ] },
 ];
 const otpFilter = () => OTP_SOURCES.flatMap((s) => s.clauses).join(",");
 /* Which platform a code mail came from, for the pill beside the code
@@ -6132,16 +6149,28 @@ function OtpPill({ r }) {
      number then keyword   "965888: Your Business ID login code"
    Thai phrasing puts a long clause between the word and the digits, hence the
    wider gap. Nothing else counts, so an email with no code shows no row. */
-const CODE_NEAR = /(?:code|verification|one[- ]time|otp|passcode|รหัส|ยืนยัน|認証|確認)[^0-9]{0,60}(\d{4,8})/i;
-const CODE_BEFORE = /(?<![0-9])(\d{4,8})[^0-9]{0,30}(?:code|passcode|otp|รหัส)/i;
+/* Both shapes scan ALL candidates, not just the first: a Shopee OTP mail
+   greets the shop ("Dear CMG_E_Business:G2000_Crea") before the code, and
+   the first digits after "Code" used to be the 2000 in G2000. A code must
+   stand on its own — not glued to letters/underscore on either side. */
+const CODE_NEAR = /(?:code|verification|one[- ]time|otp|passcode|รหัส|ยืนยัน|認証|確認)[^0-9]{0,80}?(?<![A-Za-z0-9_])(\d{4,8})(?![A-Za-z0-9_])/gi;
+const CODE_BEFORE = /(?<![A-Za-z0-9_])(\d{4,8})(?![A-Za-z0-9_])[^0-9]{0,30}(?:code|passcode|otp|รหัส)/gi;
 const looksLikeYear = (n) => /^(19|20)\d{2}$/.test(n);
 function pickCode(subject, body) {
   const hay = `${subject || ""}\n${body || ""}`;
-  const near = hay.match(CODE_NEAR)?.[1];
-  if (near && !looksLikeYear(near)) return near;
-  const before = hay.match(CODE_BEFORE)?.[1];
-  if (before && !looksLikeYear(before)) return before;
+  for (const re of [CODE_BEFORE, CODE_NEAR]) {     // "533412 is your verification code" first: the subject form
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(hay))) { if (!looksLikeYear(m[1])) return m[1]; }
+  }
   return null;
+}
+/* Which shop account the OTP belongs to, where the mail says so.
+   Shopee: "Dear CMG_E_Business:G2000_Crea,". Others: nothing yet. */
+function otpAccount(r) {
+  const body = String(r?.body || "");
+  const m = body.match(/Dear\s+([^,\n]{2,60}),/i);
+  return m ? m[1].trim() : "";
 }
 
 /* Shared by the Settings panel (24-hour history, admins) and the Dashboard
@@ -6293,6 +6322,7 @@ function LineCodeAlertCard({ me, toast }) {
           <div key={r.id} className="flex items-center gap-2.5 py-1.5 flex-wrap">
             <OtpPill r={r} />
             <b className="text-[20px] tracking-[3px]" style={{ fontFamily: "ui-monospace,Menlo,monospace" }}>{code}</b>
+            {otpAccount(r) && <span className="text-[12px] font-semibold" style={{ color: "var(--ink)" }}>{otpAccount(r)}</span>}
             <button className="btn btn-g" style={{ padding: "5px 11px", fontSize: 12 }}
                     onClick={() => copyLineCode(code, r, me, say)}>{t("otpCopy")}</button>
             <span className="text-[11px]" style={{ color: "var(--muted)" }}>{r.our_box || r.sender} · {t("otpMins", String(mins))}</span>
@@ -6408,7 +6438,7 @@ function LineCodes({ me, toast }) {
                 <b className="text-[19px] tracking-[3px]" style={{ fontFamily: "ui-monospace,Menlo,monospace", color: stale ? "var(--muted)" : "var(--ink, #0F172A)" }}>{code}</b>
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-[12px] truncate"><OtpPill r={r} /> <span className="ml-1">{r.subject || "—"}</span></p>
+                <p className="text-[12px] truncate"><OtpPill r={r} /> <span className="ml-1">{otpAccount(r) ? `${otpAccount(r)} · ` : ""}{r.subject || "—"}</span></p>
                 <p className="text-[11px]" style={{ color: "var(--muted)" }}>
                   {r.our_box || r.sender} · {t("otpMins", String(mins))}{stale ? ` · ${t("otpStale")}` : ""}
                 </p>
