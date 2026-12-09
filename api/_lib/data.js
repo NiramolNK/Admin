@@ -17,8 +17,10 @@ export function clampLimit(limit) {
   return { limit: Math.max(1, Math.floor(limit)) };
 }
 
-export function makeDb(supabaseUrl, serviceKey) {
-  const sb = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
+const PAGE = 1000; // PostgREST max-rows on Supabase; larger reads are paged.
+
+export function makeDb(supabaseUrl, serviceKey, { client } = {}) {
+  const sb = client ?? createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
   const must = ({ data, error, count }) => { if (error) throw new Error(error.message); return { data, count }; };
   return {
     sb,
@@ -31,16 +33,26 @@ export function makeDb(supabaseUrl, serviceKey) {
       return (data ?? []).map((r) => r.value);
     },
     async rows(table, o = {}) {
-      let q = sb.from(table).select(o.select ?? "*", { count: "exact" });
-      for (const [c, v] of Object.entries(o.eq ?? {})) q = q.eq(c, v);
-      for (const [c, v] of Object.entries(o.gte ?? {})) q = q.gte(c, v);
-      for (const [c, v] of Object.entries(o.lte ?? {})) q = q.lte(c, v);
-      for (const [c, v] of Object.entries(o.in ?? {})) q = q.in(c, v);
-      if (o.order) q = q.order(o.order[0], { ascending: o.order[1] ?? true });
-      const from = o.offset ?? 0;
-      if (o.limit) q = q.range(from, from + o.limit - 1);
-      const { data, count } = must(await q);
-      return { rows: data ?? [], count: count ?? (data ?? []).length };
+      const build = () => {
+        let q = sb.from(table).select(o.select ?? "*", { count: "exact" });
+        for (const [c, v] of Object.entries(o.eq ?? {})) q = q.eq(c, v);
+        for (const [c, v] of Object.entries(o.gte ?? {})) q = q.gte(c, v);
+        for (const [c, v] of Object.entries(o.lte ?? {})) q = q.lte(c, v);
+        for (const [c, v] of Object.entries(o.in ?? {})) q = q.in(c, v);
+        if (o.order) q = q.order(o.order[0], { ascending: o.order[1] ?? true });
+        return q;
+      };
+      const want = o.limit ?? PAGE;
+      let from = o.offset ?? 0, out = [], count = null;
+      while (out.length < want) {
+        const size = Math.min(PAGE, want - out.length);
+        const { data, count: c } = must(await build().range(from, from + size - 1));
+        count ??= c;
+        out = out.concat(data ?? []);
+        if (!data || data.length < size) break;
+        from += size;
+      }
+      return { rows: out, count: count ?? out.length };
     },
   };
 }
