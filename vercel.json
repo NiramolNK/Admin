@@ -1,0 +1,10 @@
+{
+  "rewrites": [
+    { "source": "/.well-known/oauth-protected-resource", "destination": "/api/oauth-protected-resource" },
+    { "source": "/.well-known/oauth-protected-resource/(.*)", "destination": "/api/oauth-protected-resource" },
+    { "source": "/oauth/consent", "destination": "/index.html" }
+  ],
+  "functions": {
+    "api/mcp.js": { "maxDuration": 30 }
+  }
+}

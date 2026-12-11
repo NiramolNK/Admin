@@ -28,6 +28,7 @@ import {
 } from "./supabase.js";
 import { installSafeStorage, refreshAfterSignIn } from "./safeStorage.js";
 import InstallHint from "./InstallHint.jsx";
+import OAuthConsent, { isConsentPath } from "./OAuthConsent.jsx";
 import { useTurnstile, TURNSTILE_ENABLED } from "./turnstile.js";
 
 export default function App() {
@@ -341,6 +342,11 @@ export default function App() {
       onSetNewPassword={handleSetNewPassword}
     />;
   }
+
+  // /oauth/consent — the NiRM connector (Claude MCP) asking to connect.
+  // Signed-out users got the login card above; once signed in we show the
+  // Allow / Deny card instead of the roster. See src/OAuthConsent.jsx.
+  if (isConsentPath()) return <OAuthConsent profile={profile} />;
 
   // Signed in — hand off to the original component.
   // The Sign-Out button in the sidebar still works because we listen to
