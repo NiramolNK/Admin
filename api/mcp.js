@@ -25,12 +25,15 @@ const CORS = {
 const json = (status, body, headers = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...CORS, ...headers } });
 
+// The project URL is public (it is in the client bundle too); only the key is secret.
+const SUPABASE_URL = () => process.env.SUPABASE_URL || "https://bequrilwgooesolepubv.supabase.co";
+
 let _db = null;
 function db() {
   if (!_db) {
-    const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!url || !key) throw new Error("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not configured");
-    _db = makeDb(url, key);
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY not configured in Vercel");
+    _db = makeDb(SUPABASE_URL(), key);
   }
   return _db;
 }
@@ -54,7 +57,7 @@ async function loadRole(userId) {
 }
 
 async function handle(request) {
-  const auth = await authenticate(request, { supabaseUrl: process.env.SUPABASE_URL, loadRole });
+  const auth = await authenticate(request, { supabaseUrl: SUPABASE_URL(), loadRole });
   if (!auth.ok) return json(auth.status, auth.body, auth.headers);
   if (rateLimited(auth.user.id)) return json(429, { error: "rate_limited" });
 
