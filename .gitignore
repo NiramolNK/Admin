@@ -29,3 +29,5 @@ service-account*.json
 # Vercel's local link file — project and org ids, not secret, but not ours to
 # share and it changes per machine.
 .vercel
+
+_push/
