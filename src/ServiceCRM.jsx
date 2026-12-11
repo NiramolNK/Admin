@@ -6166,11 +6166,22 @@ function pickCode(subject, body) {
   return null;
 }
 /* Which shop account the OTP belongs to, where the mail says so.
-   Shopee: "Dear CMG_E_Business:G2000_Crea,". Others: nothing yet. */
+   Shopee: "Dear CMG_E_Business:G2000_Crea,".
+   LINE / Amaze (11 Dec, April: "more than Stiebel"): the code is sent to the
+   BRAND's mailbox and forwarded to us, so the quoted header carries the
+   account - "To: Stiebel Eltron Thailand <stiebel.eltron.th@crea.asia>". Show
+   the display name, or the mailbox when there is none, so two brands' LINE
+   codes on the card are told apart. */
 function otpAccount(r) {
   const body = String(r?.body || "");
   const m = body.match(/Dear\s+([^,\n]{2,60}),/i);
-  return m ? m[1].trim() : "";
+  if (m) return m[1].trim();
+  const to = body.match(/^[\s>*_]*(?:To|ถึง)\s*[:：]\s*(.+)$/im)?.[1]?.trim() || "";
+  if (!to) return "";
+  const name = to.match(/^"?([^"<]+?)"?\s*</)?.[1]?.trim();
+  const addr = to.match(/<([^>]+)>/)?.[1]?.trim() || to;
+  if (/^(cs|cs\.solution|nestlepro\.cs|enfa\.cs)@/i.test(addr)) return "";   // forwarded to us, not a brand box
+  return (name || addr).slice(0, 60);
 }
 
 /* Shared by the Settings panel (24-hour history, admins) and the Dashboard
