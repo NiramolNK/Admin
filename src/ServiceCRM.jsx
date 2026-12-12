@@ -6100,23 +6100,10 @@ const OTP_SOURCES = [
   { name: "Amaze", clauses: [
     "and(sender.ilike.%amaze.shop%,subject.ilike.%verification%)",
   ] },
-  /* 2 Dec 2026: Shopee sub-account and TikTok Shop OTPs land in cs@ directly
-     (subaccount@shopee.com, register@account.tiktok.com) — they were never
-     on the card because only LINE and Amaze were listed. */
-  { name: "Shopee", clauses: [
-    "and(sender.ilike.%shopee%,subject.ilike.%otp%)",
-    "and(sender.ilike.%shopee%,subject.ilike.%verification%)",
-    "and(sender.ilike.%shopee%,subject.ilike.%รหัส%)",
-  ] },
-  { name: "TikTok", clauses: [
-    "and(sender.ilike.%tiktok%,subject.ilike.%verification code%)",
-    "and(sender.ilike.%tiktok%,subject.ilike.%รหัส%)",
-    "and(sender.ilike.%tiktok%,subject.ilike.%login code%)",
-  ] },
-  { name: "Lazada", clauses: [
-    "and(sender.ilike.%lazada%,subject.ilike.%otp%)",
-    "and(sender.ilike.%lazada%,subject.ilike.%verification code%)",
-  ] },
+  /* 2 Dec 2026: Shopee / TikTok Shop / Lazada OTPs were added here.
+     12 Dec 2026, April: "I want only LINE OTP" - removed again. The card is
+     for the LINE Business ID codes that reach us by forward (Stiebel today);
+     marketplace OTPs are handled by the people who log in to those shops. */
 ];
 const otpFilter = () => OTP_SOURCES.flatMap((s) => s.clauses).join(",");
 /* Which platform a code mail came from, for the pill beside the code
